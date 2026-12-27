@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watch your coffee being made</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;background:#2b1a12;color:#fbefe0;font:16px/1.4 system-ui,sans-serif;text-align:center}
+main{max-width:460px;margin:0 auto;padding:14px 12px 30px}h1{font:600 23px Georgia,serif;margin:4px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:10px 0}
+button{font:inherit;font-size:14px;color:#fbefe0;background:#4a2c1d;border:1px solid #6d4a35;border-radius:99px;padding:8px 14px;cursor:pointer}
+button.on{background:#d88a54;border-color:#d88a54;color:#2b1a12;font-weight:700}
+#stage{height:min(58vh,440px);border-radius:22px;background:radial-gradient(circle at 50% 35%,#6b4531,#2b1a12 75%);touch-action:none;overflow:hidden}
+#step{font:600 19px Georgia,serif;margin:12px 0 4px;min-height:27px}
+#bar{height:7px;background:#4a2c1d;border-radius:4px}#bar i{display:block;height:100%;width:0;background:#d88a54;border-radius:4px}
+#pick h1{font-size:28px;margin:26px 0 4px}#pick p{color:#d9c4b0;margin:0 0 16px}
+#pick input{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:14px;border:1px solid #6d4a35;background:#3a2318;color:#fbefe0;text-align:center;margin-bottom:14px}
+#chips{display:grid;grid-template-columns:1fr 1fr;gap:12px}#chips button{border-radius:20px;padding:22px 8px;font:600 18px Georgia,serif}#chips span{display:block;font-size:34px;margin-bottom:6px}
+#show{display:none}#back{margin-top:12px}
+#fact{color:#d9c4b0;font-size:14px;min-height:40px;margin-top:10px}small{color:#a98f7b}
+</style>
+</head>
+<body>
+<main>
+<section id="pick">
+<h1>Which one did you choose?</h1>
+<p>Tap your drink</p>
+<input id="who" maxlength="14" placeholder="Your first name (optional)">
+<div id="chips"></div>
+</section>
+<section id="show">
+<h1 id="title"></h1>
+<div id="stage"></div>
+<div id="step"></div>
+<div id="bar"><i id="fill"></i></div>
+<div id="fact"></div>
+<small>Turn the cup with your finger, tap to drop a bean.<br>We will call you when yours is ready.</small><br>
+<button id="back">Choose another drink</button>
+</section>
+</main>
+<script src="three.min.js"></script>
+<script>
+const DRINKS={espresso:['Espresso',.3,0,0,0],americano:['Americano',.22,.82,0,0],'flat-white':['Flat white',.28,0,.82,.86],cappuccino:['Cappuccino',.26,0,.6,.9],'oat-latte':['Oat latte',.22,0,.8,.88,'Oat'],'vanilla-latte':['Vanilla latte',.26,0,.82,.9,'',1],latte:['Latte',.24,0,.86,.92],cortado:['Cortado',.28,0,.55,.6],macchiato:['Macchiato',.3,0,.38,.44],'double-espresso':['Double espresso',.42,0,0,0],'iced-latte':['Iced latte',.24,0,.86,0,'',0,1],'iced-americano':['Iced americano',.22,.82,0,0,'',0,1]};
+const FACTS=['Coffee beans are the seeds of a fruit called the coffee cherry.','An espresso shot usually takes about 25 to 30 seconds.','Freshly ground coffee loses aroma quickly, so it is ground for your cup.','Steamed milk tastes sweeter because warmth brings out its own sugar.','Finland drinks more coffee per person than almost any other country.','Latte art works when fine milk foam floats on the crema.'];
+const $=id=>document.getElementById(id);
+let cur=null,steps=[],t0=0,ry=0,drag=null,moved=0;
+const ICON={espresso:'☕',americano:'💧','flat-white':'🥛',cappuccino:'☁️','oat-latte':'🌾','vanilla-latte':'🍦',latte:'🥛',cortado:'☕',macchiato:'☕','double-espresso':'☕','iced-latte':'🧊','iced-americano':'🧊'};
+$('chips').innerHTML=Object.entries(DRINKS).map(([k,d])=>`<button data-k="${k}"><span>${ICON[k]}</span>${d[0]}</button>`).join('');
+let who='',tag;
+function plan(k){
+ const [name,shot,water,milk,foam,oat,syrup,cold]=DRINKS[k],p=[];let h=0;
+ p.push({t:'Grinding your beans',d:12,kind:'grind'});
+ if(syrup){p.push({t:'A little vanilla syrup',d:6,kind:'pour',col:0xd9a441,a:0,b:.07});h=.07}
+ p.push({t:'Pulling your espresso',d:22,kind:'pour',col:0x3b1e0e,a:h,b:shot});h=shot;
+ if(cold)p.push({t:'Adding ice',d:8,kind:'ice'});
+ if(water){p.push({t:cold?'Adding cold water':'Adding hot water',d:14,kind:'pour',col:0x5a3218,a:h,b:water});h=water}
+ if(milk&&cold){p.push({t:'Pouring cold milk',d:18,kind:'pour',col:0xc8986a,a:h,b:milk})}
+ else if(milk){p.push({t:`Steaming your ${oat?'oat ':''}milk`,d:14,kind:'steam'});p.push({t:`Pouring the ${oat?'oat ':''}milk`,d:18,kind:'pour',col:0xc8986a,a:h,b:milk});p.push({t:'Finishing with foam art',d:9,kind:'art',a:milk,b:foam})}
+ p.push({t:`${who?who+', that':'That'} is how your ${name.toLowerCase()} is made ☕`,d:1e9,kind:'done'});return p;
+}
+let R,scene,cam,cup,layers=[],stream,beans=[],puffs=[],heart,jug;
+try{
+ const el=$('stage');$('show').style.display='block';R=new THREE.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(el.clientWidth,el.clientHeight);el.appendChild(R.domElement);
+ scene=new THREE.Scene();cam=new THREE.PerspectiveCamera(38,el.clientWidth/el.clientHeight,.1,50);cam.position.set(0,4.3,6.6);cam.lookAt(0,1.3,0);
+ scene.add(new THREE.HemisphereLight(0xfff1dd,0x3a2418,.95));const sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(3,6,4);scene.add(sun);
+ cup=new THREE.Group();scene.add(cup);
+ const mat=(c,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.45},o));
+ const mesh=(g,m,x=0,y=0,z=0,p=cup)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);p.add(o);return o};
+ mesh(new THREE.CylinderGeometry(2,2.1,.14,48),mat(0xb08968),0,-.08);
+ mesh(new THREE.CylinderGeometry(1.12,.86,2,48,1,true),mat(0xffffff,{transparent:true,opacity:.22,side:THREE.DoubleSide,depthWrite:false}),0,1);
+ mesh(new THREE.TorusGeometry(1.12,.05,12,64),mat(0xfffaf3),0,2).rotation.x=Math.PI/2;
+ mesh(new THREE.TorusGeometry(.55,.11,14,32,Math.PI),mat(0xfffaf3),1.02,1.05).rotation.z=-Math.PI/2;
+ const hs=new THREE.Shape();hs.moveTo(0,-.55);hs.bezierCurveTo(-.9,0,-.55,.65,0,.25);hs.bezierCurveTo(.55,.65,.9,0,0,-.55);
+ heart=mesh(new THREE.ShapeGeometry(hs),mat(0xfff6e8),0,0,0);heart.rotation.x=-Math.PI/2;heart.visible=false;
+ stream=mesh(new THREE.CylinderGeometry(.06,.05,1,10),mat(0x3b1e0e),0,2,0);stream.visible=false;
+ jug=new THREE.Group();scene.add(jug);mesh(new THREE.CylinderGeometry(.45,.55,1,32),mat(0xb9bec3,{metalness:.7,roughness:.3}),0,0,0,jug);mesh(new THREE.TorusGeometry(.3,.07,10,24),mat(0xb9bec3,{metalness:.7}),.62,0,0,jug);
+ const bg=new THREE.SphereGeometry(.13,14,10),bm=mat(0x5b3418);
+ for(let i=0;i<26;i++){const b=mesh(bg,bm,0,-9,0,scene);b.scale.set(1,.7,1.35);beans.push(b)}
+ for(let i=0;i<14;i++)puffs.push(mesh(new THREE.SphereGeometry(.14,10,8),mat(0xffffff,{transparent:true,opacity:.18,depthWrite:false}),0,-9,0,scene));
+ window.ice=new THREE.Group();cup.add(window.ice);for(let i=0;i<7;i++){const q=mesh(new THREE.BoxGeometry(.38,.38,.38),mat(0xdff3ff,{transparent:true,opacity:.6,depthWrite:false}),Math.cos(i*2.4)*.45,.5+i*.2,Math.sin(i*2.4)*.45,window.ice);q.rotation.set(i,i*2,i*3)}window.ice.visible=false;
+ window.addLayer=c=>{const o=mesh(new THREE.CylinderGeometry(1,1,1,48),mat(c));layers.push(o);return o};
+$('show').style.display='';
+}catch(e){$('show').style.display='';R=null;$('stage').innerHTML='<p style="padding:40px">This phone cannot show 3D. The steps below still follow your drink.</p>'}
+const rad=h=>.84+.26*h;
+function setLayer(o,a,b){const h=Math.max(.001,(b-a)*1.95);o.scale.set(rad((a+b)/2)*.98,h,rad((a+b)/2)*.98);o.position.y=.02+a*1.95+h/2}
+function start(k){
+ cur=k;steps=plan(k);t0=performance.now();
+ layers.forEach(o=>cup.remove(o));layers=[];if(R){window.ice.visible=!!DRINKS[k][7];heart.visible=false;beans.forEach(b=>b.position.y=-9)}
+ steps.forEach(s=>delete s.layer);
+ who=$('who').value.trim();$('title').textContent=who?`${who}'s ${DRINKS[k][0].toLowerCase()}`:`Your ${DRINKS[k][0].toLowerCase()}`;
+ $('pick').style.display='none';$('show').style.display='block';scrollTo(0,0);if(R){fit();label()}
+}
+function fit(){const el=$('stage');R.setSize(el.clientWidth,el.clientHeight);cam.aspect=el.clientWidth/el.clientHeight;cam.updateProjectionMatrix()}
+function label(){
+ if(tag){cup.remove(tag);tag=null} if(!who)return;
+ const c=document.createElement('canvas');c.width=512;c.height=160;const x=c.getContext('2d');x.fillStyle='#fffaf3';x.fillRect(0,0,512,160);x.fillStyle='#4a2c1d';x.font='italic 80px Georgia,serif';x.textAlign='center';x.textBaseline='middle';x.fillText(who,256,84,480);
+ tag=new THREE.Mesh(new THREE.CylinderGeometry(1.085,1.01,.52,32,1,true,-.62,1.24),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c)}));tag.position.y=1.05;cup.add(tag);
+}
+$('back').onclick=()=>{cur=null;ry=0;$('show').style.display='none';$('pick').style.display='block'};
+$('chips').onclick=e=>{const b=e.target.closest('button');if(b)start(b.dataset.k)};
+let extra=[];
+const st=$('stage');
+st.onpointerdown=e=>{drag=e.clientX;moved=0};
+st.onpointermove=e=>{if(drag!=null){ry+=(e.clientX-drag)*.01;moved+=Math.abs(e.clientX-drag);drag=e.clientX}};
+st.onpointerup=()=>{if(moved<6&&R){const b=beans[25-extra.length%8];extra.push({b,t:performance.now(),x:Math.random()-.5,z:Math.random()-.5})}drag=null};
+function frame(now){
+ let t=cur?(now-t0)/1000:0,i=0;
+ while(cur&&steps[i].d<t){const s=steps[i];if(R&&s.kind==='pour'){s.layer??=addLayer(s.col);setLayer(s.layer,s.a,s.b)}t-=s.d;i++}
+ const s=cur?steps[i]:null,f=s?Math.min(1,t/s.d):0;
+ if(s){
+  $('step').textContent=s.t;const total=steps.slice(0,-1).reduce((a,x)=>a+x.d,0),el=(now-t0)/1000;
+  $('fill').style.width=Math.min(100,el/total*100)+'%';$('fact').textContent=FACTS[Math.floor(el/14)%FACTS.length];
+ }
+ if(R){
+  cup.rotation.y=ry+(drag==null?Math.sin(now/2600)*.25:0);
+  stream.visible=false;jug.position.y=-9;
+  puffs.forEach(p=>p.position.y=-9);
+  beans.forEach((b,n)=>{if(s&&s.kind==='grind'&&n<18){const q=((now/1100)+n/18)%1;b.position.set(Math.sin(n*2.4)*.55,4.2-q*4,Math.cos(n*3.1)*.55);b.rotation.set(q*6+n,q*4,n)}else if(n<18)b.position.y=-9});
+  extra.forEach(x=>{const q=(now-x.t)/900;x.b.position.set(x.x,q<1?3.8-q*3.6:-9,x.z);x.b.rotation.x=q*8});
+  if(s&&s.kind==='pour'){s.layer??=addLayer(s.col);const h=s.a+(s.b-s.a)*f;setLayer(s.layer,s.a,h);const top=.02+h*1.95,len=3.2-top;stream.visible=true;stream.material.color.setHex(s.col);stream.scale.set(1+Math.sin(now/60)*.12,len,1);stream.position.set(0,top+len/2,0);jug.position.set(.55,3.55,0);jug.rotation.z=.9}
+  if(s&&s.kind==='steam'){jug.position.set(Math.sin(now/90)*.04,3.2,0);jug.rotation.z=0}
+  if(s&&(s.kind==='art'||s.kind==='done')&&steps.some(x=>x.kind==='art')){const a=steps.find(x=>x.kind==='art'),g=s.kind==='done'?1:f;a.layer??=addLayer(0xc69361);setLayer(a.layer,a.a,a.b);heart.visible=true;heart.position.y=.03+a.b*1.95;heart.scale.setScalar(.2+.85*g)}
+  if(s&&(s.kind==='steam'||s.kind==='done'||s.kind==='art'))puffs.forEach((p,n)=>{const q=((now/2600)+n/14)%1;p.position.set(Math.sin(n*1.7+q*4)*.45,(s.kind==='steam'?3.8:2.1)+q*1.5,Math.cos(n*2.3)*.4);p.scale.setScalar(.6+q)});
+  R.render(scene,cam);
+ }
+ requestAnimationFrame(frame);
+}
+addEventListener('resize',()=>{if(R&&cur)fit()});
+requestAnimationFrame(frame);
+const h=location.hash.slice(1);if(DRINKS[h])start(h);
+</script>
+</body>
+</html>
